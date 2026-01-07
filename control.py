@@ -12,14 +12,7 @@ import psycopg2
 # Load environment variables from .env
 load_dotenv()
 
-# Fetch variables
-USER = os.getenv("postgres.zxavwuzahqmxkmxaymgu")
-PASSWORD = os.getenv("Andijacome29")
-HOST = os.getenv("aws-0-us-west-2.pooler.supabase.com")
-PORT = os.getenv("6543")
-DBNAME = os.getenv("postgres")
-
-DATABASE_URL = "postgresql://postgres.zxavwuzahqmxkmxaymgu:Andijacome29@aws-0-us-west-2.pooler.supabase.com:6543/postgres"
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 engine = create_engine(
     DATABASE_URL,
@@ -27,37 +20,7 @@ engine = create_engine(
 )
 
 print("✅ SQLAlchemy engine creado")
-
-
-# Connect to the database
-try:
-    connection = psycopg2.connect(
-        user=USER,
-        password=PASSWORD,
-        host=HOST,
-        port=PORT,
-        dbname=DBNAME
-    )
-    print("Connection successful!")
     
-    # Create a cursor to execute SQL queries
-    cursor = connection.cursor()
-    
-    # Example query
-    cursor.execute("SELECT NOW();")
-    result = cursor.fetchone()
-    print("Current Time:", result)
-
-    # Close the cursor and connection
-    cursor.close()
-    connection.close()
-    print("Connection closed.")
-
-except Exception as e:
-    print(f"Failed to connect: {e}")
-    
-DATABASE_URL = os.getenv("DATABASE_URL")
-
 # DEBUG TEMPORAL
 print("DATABASE_URL:", DATABASE_URL)
 
@@ -221,15 +184,16 @@ def load_data():
 def save_row(row):
     query = text("""
         INSERT INTO activities_log
-        (tl, semana, actividad, detalle, realtime, status, timestamp)
+        (tl, semana, project, actividad, detalle, realtime, status, timestamp)
         VALUES
-        (:tl, :semana, :actividad, :detalle, :realtime, :status, :timestamp)
+        (:tl, :semana, :project, :actividad, :detalle, :realtime, :status, :timestamp)
     """)
 
     with engine.begin() as conn:
         conn.execute(query, row)
 
     print("✅ INSERT REAL EJECUTADO:", row)
+
 
 def save_activity_master(actividad, realtime):
     query = text("""
@@ -272,7 +236,13 @@ with main_tab[0]:
         col1, col2 = st.columns(2)
         with col1:
             tl = st.text_input("TL / Ingeniero")
-            semana = st.selectbox("Semana", [f"WK{i}" for i in range(1,53)])
+            semana = st.selectbox("Semana", [f"WK{i}" for i in range(1,81)])
+            proyecto = st.selectbox(
+                "Proyecto",
+                options=list(range(1, 61)),
+                format_func=lambda x: f"Proyecto {x}",
+                key="form_project_select"
+            )
             actividad = st.selectbox("Actividad", options=["Seleccione una actividad"] + sorted(activity_dict.keys()))
             if actividad != "Seleccione una actividad":
                 detalle = actividad
@@ -292,6 +262,7 @@ with main_tab[0]:
                 row = {
                     "tl": tl.strip(),
                     "semana": semana,
+                    "project": proyecto,
                     "actividad": actividad,
                     "detalle": detalle,
                     "realtime": realtime,
@@ -327,18 +298,59 @@ with main_tab[1]:
         # DASHBOARD
         # ---------------------------
         with admin_tab[0]:
-            st.subheader("Dashboard Semanal Comparativo")
-            selected_week_dash = st.selectbox("Seleccionar semana", sorted(df_all["semana"].unique()))
-            df_week = df_all[df_all["semana"]==selected_week_dash].copy()
 
-            hours_by_tl = df_week.groupby("tl", as_index=False).agg(Horas_totales=("realtime","sum"))
+            st.subheader("Dashboard Semanal Comparativo")
+            # --------------------
+            # FILTROS
+            # --------------------
+            semanas = sorted(df_all["semana"].dropna().unique())
+            tls = ["Todos"] + sorted(df_all["tl"].dropna().unique())
+            projects = ["Todos"] + sorted(df_all["project"].dropna().unique())
+
+            col1, col2, col3 = st.columns(3)
+
+            selected_week_dash = col1.selectbox(
+                "Semana",
+                semanas,
+                key="dash_week"
+            )
+
+            selected_tl_dash = col2.selectbox(
+                "TL",
+                tls,
+                key="dash_tl"
+            )
+
+            selected_project_dash = col3.selectbox(
+                "Proyecto",
+                projects,
+                format_func=lambda x: "Todos" if x == "Todos" else f"Proyecto {int(x)}",
+                key="dash_project"
+            )
+
+            # --------------------
+            # FILTRADO INDEPENDIENTE
+            # --------------------
+            df_dash = df_all[df_all["semana"] == selected_week_dash].copy()
+
+            if selected_tl_dash != "Todos":
+                df_dash = df_dash[df_dash["tl"] == selected_tl_dash]
+
+            if selected_project_dash != "Todos":
+                df_dash = df_dash[df_dash["project"] == selected_project_dash]
+
+            if df_dash.empty:
+                st.warning("No hay datos para los filtros seleccionados")
+                st.stop()
+
+            hours_by_tl = df_dash.groupby("tl", as_index=False).agg(Horas_totales=("realtime","sum"))
             fig_hours = px.bar(hours_by_tl, x="tl", y="Horas_totales", text_auto=".2f",
                                labels={"tl":"tl","Horas_totales":"Horas"},
                                title=f"Horas totales por TL — {selected_week_dash}")
             fig_hours.update_layout(plot_bgcolor="white", paper_bgcolor="white", title_font=dict(size=18))
             st.plotly_chart(fig_hours,use_container_width=True)
 
-            status_by_tl = df_week.groupby(["tl","status"], as_index=False).size().rename(columns={"size":"Cantidad"})
+            status_by_tl = df_dash.groupby(["tl","status"], as_index=False).size().rename(columns={"size":"Cantidad"})
             status_colors = {"Exitosa":"#2ECC71","Parcial":"#F1C40F","Fallida":"#E74C3C"}
             fig_status = px.bar(status_by_tl, x="tl", y="Cantidad", color="status", text_auto=True,
                                 color_discrete_map=status_colors, title="Estado de actividades por TL")
@@ -359,48 +371,104 @@ with main_tab[1]:
             if df_all.empty:
                 st.info("Aún no hay actividades registradas.")
             else:
-                tls = sorted(df_all["tl"].unique())
+                tls = ["Todos"] + sorted(df_all["tl"].dropna().unique())
                 semanas = sorted(df_all["semana"].unique())
                 colf1,colf2 = st.columns(2)
-                selected_tl = colf1.selectbox("Seleccionar TL",tls)
-                selected_week = colf2.selectbox("Seleccionar Semana",semanas)
-                df_view = df_all[(df_all["tl"]==selected_tl)&(df_all["semana"]==selected_week)].copy()
 
-                pie_calc = df_view.groupby("actividad",as_index=False).agg(RealTime_sum=("realtime","sum"))
+                projects = ["Todos"] + sorted(df_all["project"].dropna().unique())
+
+                colf1, colf2, colf3 = st.columns(3)
+                selected_tl = colf1.selectbox(
+                    "Filtrar por TL",
+                    tls,
+                    key="filter_tl_admin"
+                )
+                selected_week = colf2.selectbox("Seleccionar Semana", semanas)
+                selected_project = colf3.selectbox(
+                    "Proyecto",
+                    projects,
+                    format_func=lambda x: "Todos" if x == "Todos" else f"Proyecto {int(x)}",
+                    key="admin_project_filter"
+                )
+
+                # DataFrame base por semana (obligatoria)
+                df_filtered = df_all[df_all["semana"] == selected_week].copy()
+
+                # Filtro TL (opcional)
+                if selected_tl != "Todos":
+                    df_filtered = df_filtered[df_filtered["tl"] == selected_tl]
+
+                # Filtro Proyecto (opcional)
+                if selected_project != "Todos":
+                    df_filtered = df_filtered[df_filtered["project"] == selected_project]
+
+                if df_filtered.empty:
+                    st.warning("No hay datos para los filtros seleccionados")
+                    st.stop()
+
+                pie_calc = df_filtered.groupby("actividad",as_index=False).agg(RealTime_sum=("realtime","sum"))
                 total = pie_calc["RealTime_sum"].sum()
                 pie_calc["Porcentaje"] = pie_calc["RealTime_sum"]/total*100
                 fig = px.pie(pie_calc, names="actividad", values="RealTime_sum", hole=0.35)
                 st.plotly_chart(fig,use_container_width=True)
 
                 with st.expander("Ver registros cargados"):
-                    st.dataframe(df_view.sort_values("timestamp",ascending=False).assign(
+                    st.dataframe(df_filtered.sort_values("timestamp",ascending=False).assign(
                         Fecha=lambda x: x["timestamp"].dt.date,
                         Hora=lambda x: x["timestamp"].dt.strftime("%H:%M:%S")
-                    )[["tl","semana","actividad","status","realtime","Fecha","Hora"]], use_container_width=True)
+                    )[["tl","semana","project","actividad","status","realtime","Fecha","Hora"]], use_container_width=True)
 
                 HORA_LIMITE=18
-                df_view["Cumplimiento"] = df_view["timestamp"].dt.hour.apply(lambda h: "🟢 A tiempo" if h<HORA_LIMITE else "🔴 Fuera de horario")
-                on_time = (df_view["timestamp"].dt.hour<HORA_LIMITE).sum()
-                late = (df_view["timestamp"].dt.hour>=HORA_LIMITE).sum()
-                total = len(df_view)
+                # Asegurar tipo datetime
+                df_filtered["timestamp"] = pd.to_datetime(df_filtered["timestamp"], errors="coerce")
+
+                # Eliminar fechas inválidas
+                df_filtered = df_filtered.dropna(subset=["timestamp"])
+
+                if df_filtered.empty:
+                    st.warning("No hay datos con fechas válidas para mostrar")
+                    st.stop()
+
+                # Fechas mín y máx (date, no datetime)
+                min_date = df_filtered["timestamp"].min().date()
+                max_date = df_filtered["timestamp"].max().date()
+
+                date_range = st.date_input(
+                    "Rango de fechas",
+                    value=(min_date, max_date),
+                    min_value=min_date,
+                    max_value=max_date,
+                    key="admin_date_range"
+                )
+
+                if len(date_range) == 2:
+                    df_filtered = df_filtered[
+                    (df_filtered["timestamp"].dt.date >= date_range[0]) &
+                    (df_filtered["timestamp"].dt.date <= date_range[1])
+                ]
+
+                df_filtered["Cumplimiento"] = df_filtered["timestamp"].dt.hour.apply(lambda h: "🟢 A tiempo" if h<HORA_LIMITE else "🔴 Fuera de horario")
+                on_time = (df_filtered["timestamp"].dt.hour<HORA_LIMITE).sum()
+                late = (df_filtered["timestamp"].dt.hour>=HORA_LIMITE).sum()
+                total = len(df_filtered)
                 col1,col2,col3 = st.columns(3)
                 col1.metric("🟢 A tiempo",on_time)
                 col2.metric("🔴 Fuera de horario",late)
                 col3.metric("📊 Total registros",total)
 
                 st.markdown("### Filtrar por fecha")
-                min_date = df_view["timestamp"].min().date()
-                max_date = df_view["timestamp"].max().date()
+                min_date = df_filtered["timestamp"].min().date()
+                max_date = df_filtered["timestamp"].max().date()
                 date_range = st.date_input("Rango de fechas", value=(min_date,max_date), min_value=min_date,max_value=max_date)
                 if len(date_range)==2:
-                    df_view = df_view[(df_view["timestamp"].dt.date>=date_range[0])&(df_view["timestamp"].dt.date<=date_range[1])]
+                    df_filtered = df_filtered[(df_filtered["timestamp"].dt.date>=date_range[0])&(df_filtered["timestamp"].dt.date<=date_range[1])]
 
-                df_status = df_view.groupby(["actividad","status"]).size().reset_index(name="Cantidad")
+                df_status = df_filtered.groupby(["actividad","status"]).size().reset_index(name="Cantidad")
                 fig_status = px.bar(df_status,x="actividad",y="Cantidad",color="status",barmode="group",
                                     text_auto=True,color_discrete_map=status_colors)
                 st.plotly_chart(fig_status,use_container_width=True)
 
-                status_summary = df_view["status"].value_counts(normalize=True).mul(100).reset_index()
+                status_summary = df_filtered["status"].value_counts(normalize=True).mul(100).reset_index()
                 status_summary.columns=["status","Porcentaje"]
                 fig_prog = px.bar(status_summary,x="Porcentaje",y="status",orientation="h",color="status",
                                   text=status_summary["Porcentaje"].round(1).astype(str)+"%", color_discrete_map=status_colors)
