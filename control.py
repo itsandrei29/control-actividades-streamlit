@@ -8,6 +8,10 @@ from sqlalchemy import create_engine, text
 import os
 from dotenv import load_dotenv
 import psycopg2
+from datetime import datetime, timezone
+import pytz
+
+
 
 # Load environment variables from .env
 load_dotenv()
@@ -24,6 +28,7 @@ print("✅ SQLAlchemy engine creado")
 # DEBUG TEMPORAL
 print("DATABASE_URL:", DATABASE_URL)
 
+LOCAL_TZ = pytz.timezone("America/Bogota")
 
 # =========================
 # CONFIG
@@ -267,7 +272,7 @@ with main_tab[0]:
                     "detalle": detalle,
                     "realtime": realtime,
                     "status": status,
-                    "timestamp": datetime.now()
+                    "timestamp": datetime.now(timezone.utc)  #ACAAAAA
                 }
 
                 save_row(row)
@@ -367,7 +372,7 @@ with main_tab[1]:
         # ---------------------------
         with admin_tab[1]:
             st.subheader("Reporte de Actividades")
-            df_all["timestamp"] = pd.to_datetime(df_all["timestamp"], errors="coerce")
+            df_all["timestamp"] = pd.to_datetime(df_all["timestamp"], errors="coerce", utc=True)
             if df_all.empty:
                 st.info("Aún no hay actividades registradas.")
             else:
@@ -414,8 +419,8 @@ with main_tab[1]:
 
                 with st.expander("Ver registros cargados"):
                     st.dataframe(df_filtered.sort_values("timestamp",ascending=False).assign(
-                        Fecha=lambda x: x["timestamp"].dt.date,
-                        Hora=lambda x: x["timestamp"].dt.strftime("%H:%M:%S")
+                        Fecha=lambda x: x["timestamp"].dt.tz_convert(LOCAL_TZ).dt.date,
+                        Hora=lambda x: x["timestamp"].dt.tz_convert(LOCAL_TZ).dt.strftime("%H:%M:%S")
                     )[["tl","semana","project","actividad","status","realtime","Fecha","Hora"]], use_container_width=True)
 
                 HORA_LIMITE=18
