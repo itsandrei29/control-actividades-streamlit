@@ -185,6 +185,16 @@ def load_data():
     query = "SELECT * FROM activities_log"
     return pd.read_sql(query, engine)
 
+def load_tls():
+    query = """
+        SELECT tl_name
+        FROM tl_master
+        WHERE active = TRUE
+        ORDER BY tl_name
+    """
+    df = pd.read_sql(query, engine)
+    return df["tl_name"].tolist()
+
 
 def save_row(row):
     query = text("""
@@ -218,12 +228,14 @@ def save_activity_master(actividad, realtime):
 # =========================
 df_all = load_data()
 df_activities = load_activities()
+tl_list = load_tls()
 df_activities.columns = (
     df_activities.columns
     .str.strip()
     .str.lower()
 )
 activity_dict = dict(zip(df_activities["actividad"], df_activities["realtime"]))
+
 
 # =========================
 # PESTANAS PRINCIPALES
@@ -240,7 +252,11 @@ with main_tab[0]:
     with st.form("activity_form", clear_on_submit=True):
         col1, col2 = st.columns(2)
         with col1:
-            tl = st.text_input("TL / Ingeniero")
+            tl = st.selectbox(
+                "TL / Ingeniero",
+                options=tl_list,
+                help="Seleccione su nombre de la lista"
+            )
             semana = st.selectbox("Semana", [f"WK{i}" for i in range(1,81)])
             proyecto = st.selectbox(
                 "Proyecto",
@@ -249,9 +265,17 @@ with main_tab[0]:
                 key="form_project_select"
             )
             actividad = st.selectbox("Actividad", options=["Seleccione una actividad"] + sorted(activity_dict.keys()))
+            cantidad = st.number_input(
+                "Cantidad",
+                min_value=1,
+                step=1,
+                value=1,
+                help="Número de veces que se realizó esta actividad"
+            )
             if actividad != "Seleccione una actividad":
                 detalle = actividad
-                realtime = activity_dict[actividad]
+                realtime_base = activity_dict[actividad]
+                realtime = realtime_base * cantidad
             else:
                 detalle = ""
                 realtime = 0.0
@@ -261,7 +285,7 @@ with main_tab[0]:
 
         submitted = st.form_submit_button("Guardar actividad")
         if submitted:
-            if not tl or actividad == "Seleccione una actividad":
+            if not tl_list or not tl or actividad == "Seleccione una actividad":
                 st.error("Debe ingresar su nombre y seleccionar una actividad.")
             else:
                 row = {
@@ -425,7 +449,7 @@ with main_tab[1]:
 
                 HORA_LIMITE=18
                 # Asegurar tipo datetime
-                df_filtered["timestamp"] = pd.to_datetime(df_filtered["timestamp"], errors="coerce")
+                df_filtered["timestamp"] = pd.to_datetime(df_filtered["timestamp"], errors="coerce", utc=True)
 
                 # Eliminar fechas inválidas
                 df_filtered = df_filtered.dropna(subset=["timestamp"])
@@ -452,9 +476,10 @@ with main_tab[1]:
                     (df_filtered["timestamp"].dt.date <= date_range[1])
                 ]
 
-                df_filtered["Cumplimiento"] = df_filtered["timestamp"].dt.hour.apply(lambda h: "🟢 A tiempo" if h<HORA_LIMITE else "🔴 Fuera de horario")
-                on_time = (df_filtered["timestamp"].dt.hour<HORA_LIMITE).sum()
-                late = (df_filtered["timestamp"].dt.hour>=HORA_LIMITE).sum()
+                df_filtered["timestamp_local"] = df_filtered["timestamp"].dt.tz_convert(LOCAL_TZ)
+                df_filtered["Cumplimiento"] = df_filtered["timestamp_local"].dt.hour.apply(lambda h: "🟢 A tiempo" if h<HORA_LIMITE else "🔴 Fuera de horario")
+                on_time = (df_filtered["timestamp_local"].dt.hour < HORA_LIMITE).sum()
+                late = (df_filtered["timestamp_local"].dt.hour >= HORA_LIMITE).sum()
                 total = len(df_filtered)
                 col1,col2,col3 = st.columns(3)
                 col1.metric("🟢 A tiempo",on_time)
