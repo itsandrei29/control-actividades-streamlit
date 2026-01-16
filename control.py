@@ -3,71 +3,9 @@ import pandas as pd
 import plotly.express as px
 from datetime import datetime
 from pathlib import Path
-from sqlalchemy import engine, text
-from sqlalchemy import create_engine, text
-import os
-from dotenv import load_dotenv
-import psycopg2
 from datetime import datetime, timezone
 import pytz
 
-
-
-# Load environment variables from .env
-load_dotenv()
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-engine = create_engine(
-    DATABASE_URL,
-    pool_pre_ping=True
-)
-
-print("✅ SQLAlchemy engine creado")
-    
-# DEBUG TEMPORAL
-print("DATABASE_URL:", DATABASE_URL)
-
-LOCAL_TZ = pytz.timezone("America/Bogota")
-
-# =========================
-# CONFIG
-# =========================
-st.set_page_config(page_title="Control de Actividades", layout="wide")
-st.markdown("""
-<style>
-body {font-family: 'Helvetica', sans-serif; background-color: #f7f9fb;}
-.stButton>button {background-color: #1f77b4; color: white; border-radius: 8px;}
-.stButton>button:hover {background-color: #145a86; color: white;}
-.stMetric {background-color: #ffffff; border-radius: 10px; padding: 15px; box-shadow: 2px 2px 8px rgba(0,0,0,0.1);}
-h1, h2, h3, h4 {color: #1f77b4;}
-.stTextInput>div>input, .stSelectbox>div>div>div>select, .stNumberInput>div>input {
-    border-radius:5px; padding:5px;
-}
-.stExpanderHeader {font-weight: bold; color:#1f77b4;}
-</style>
-""", unsafe_allow_html=True)
-st.title("📈 Control de Actividades por TL")
-st.markdown("Sistema de control de actividades semanales.")
-
-ADMIN_USER = "johan"
-ADMIN_PASS = "12345"
-
-if "is_admin" not in st.session_state:
-    st.session_state.is_admin = False
-
-# =========================
-# DATA PATHS
-# =========================
-DATA_PATH = Path("data")
-DATA_PATH.mkdir(exist_ok=True)
-
-DB_FILE = DATA_PATH / "activities_log.csv"
-ACT_FILE = DATA_PATH / "activities_master.csv"
-
-# =========================
-# ACTIVIDADES BASE (solo para inicializar)
-# =========================
 ACTIVITIES_RT = {
     "HLD_review-Total physical sites": 0.5,
     "Site_config-Total DUs": 0.25,
@@ -150,92 +88,92 @@ ACTIVITIES_RT = {
     "RFC-RFC review": 0.25,
     "ISDP-Update": 0.05
 }
-# =========================
-# INIT ACTIVITIES FILE
-# =========================
-def init_activities():
-    df = pd.DataFrame(
-        [(k, v) for k, v in ACTIVITIES_RT.items()],
-        columns=["actividad", "realtime"]
-    )
 
-    with engine.begin() as conn:
-        for _, row in df.iterrows():
-            conn.execute(
-                text("""
-                INSERT INTO activities_master (actividad, realtime)
-                VALUES (:actividad, :realtime)
-                ON CONFLICT (actividad) DO NOTHING
-                """),
-                row.to_dict()
-            )
 
-init_activities()
+LOCAL_TZ = pytz.timezone("America/Bogota")
 
 # =========================
-# LOADERS
+# CONFIG
 # =========================
-def load_activities():
-    df = pd.read_sql("SELECT * FROM activities_master", engine)
-    df.columns = df.columns.str.lower()
-    return df
+st.set_page_config(page_title="Control de Actividades", layout="wide")
+st.markdown("""
+<style>
+body {font-family: 'Helvetica', sans-serif; background-color: #f7f9fb;}
+.stButton>button {background-color: #1f77b4; color: white; border-radius: 8px;}
+.stButton>button:hover {background-color: #145a86; color: white;}
+.stMetric {background-color: #ffffff; border-radius: 10px; padding: 15px; box-shadow: 2px 2px 8px rgba(0,0,0,0.1);}
+h1, h2, h3, h4 {color: #1f77b4;}
+.stTextInput>div>input, .stSelectbox>div>div>div>select, .stNumberInput>div>input {
+    border-radius:5px; padding:5px;
+}
+.stExpanderHeader {font-weight: bold; color:#1f77b4;}
+</style>
+""", unsafe_allow_html=True)
+st.title("📈 Control de Actividades por TL")
+st.markdown("Sistema de control de actividades semanales.")
 
+st.sidebar.header("📂 Cargar archivo Excel")
 
-def load_data():
-    query = "SELECT * FROM activities_log"
-    return pd.read_sql(query, engine)
-
-def load_tls():
-    query = """
-        SELECT tl_name
-        FROM tl_master
-        WHERE active = TRUE
-        ORDER BY tl_name
-    """
-    df = pd.read_sql(query, engine)
-    return df["tl_name"].tolist()
-
-
-def save_row(row):
-    query = text("""
-        INSERT INTO activities_log
-        (tl, semana, project, actividad, detalle, realtime, status, timestamp)
-        VALUES
-        (:tl, :semana, :project, :actividad, :detalle, :realtime, :status, :timestamp)
-    """)
-
-    with engine.begin() as conn:
-        conn.execute(query, row)
-
-    print("✅ INSERT REAL EJECUTADO:", row)
-
-
-def save_activity_master(actividad, realtime):
-    query = text("""
-        INSERT INTO activities_master (actividad, realtime)
-        VALUES (:actividad, :realtime)
-        ON CONFLICT (actividad) DO NOTHING
-    """)
-    with engine.begin() as conn:
-        conn.execute(query, {
-            "actividad": actividad,
-            "realtime": realtime
-        })
-
-
-# =========================
-# LOAD DATA
-# =========================
-df_all = load_data()
-df_activities = load_activities()
-tl_list = load_tls()
-df_activities.columns = (
-    df_activities.columns
-    .str.strip()
-    .str.lower()
+uploaded_file = st.sidebar.file_uploader(
+    "Suba el archivo de actividades",
+    type=["xlsx"]
 )
-activity_dict = dict(zip(df_activities["actividad"], df_activities["realtime"]))
 
+if uploaded_file is None:
+    st.warning("Por favor cargue el archivo Excel para continuar.")
+    st.stop()
+
+df_all = pd.read_excel(uploaded_file)
+
+# Normalizar nombres de columnas
+df_all.columns = df_all.columns.str.strip().str.lower()
+
+# Crear timestamp si no existe
+if "timestamp" not in df_all.columns:
+    df_all["timestamp"] = pd.Timestamp.now(tz="UTC")
+
+
+required_cols = [
+    "semana", "tl", "proyecto", "actividad",
+    "cantidad","realtime_unitario", "realtime_total","status"
+]
+
+
+missing = [c for c in required_cols if c not in df_all.columns]
+if missing:
+    st.error(f"❌ El Excel no tiene estas columnas obligatorias: {missing}")
+    st.stop()
+
+df_all["cantidad"] = df_all["cantidad"].fillna(1).astype(int)
+
+df_all["realtime"] = df_all["realtime_total"]
+
+tl_list = sorted(df_all["tl"].dropna().unique().tolist())
+
+activity_df = (
+    df_all[["actividad", "realtime_unitario"]]
+    .drop_duplicates()
+)
+
+activity_dict = dict(
+    zip(activity_df["actividad"], activity_df["realtime_unitario"])
+)
+
+
+ADMIN_USER = "johan"
+ADMIN_PASS = "12345"
+
+if "is_admin" not in st.session_state:
+    st.session_state.is_admin = False
+
+# =========================
+# DATA PATHS
+# =========================
+DATA_PATH = Path("data")
+DATA_PATH.mkdir(exist_ok=True)
+
+DB_FILE = DATA_PATH / "activities_log.csv"
+ACT_FILE = DATA_PATH / "activities_master.csv"
 
 # =========================
 # PESTANAS PRINCIPALES
@@ -247,63 +185,12 @@ main_tab = st.tabs(["📥 Registro TL","🔹 Administración"])
 # ---------------------------
 with main_tab[0]:
     st.header("Registro de Actividades - TL")
-    st.markdown("Ingrese sus actividades semanales de manera precisa y profesional.")
-
-    with st.form("activity_form", clear_on_submit=True):
-        col1, col2 = st.columns(2)
-        with col1:
-            tl = st.selectbox(
-                "TL / Ingeniero",
-                options=tl_list,
-                help="Seleccione su nombre de la lista"
-            )
-            semana = st.selectbox("Semana", [f"WK{i}" for i in range(1,81)])
-            proyecto = st.selectbox(
-                "Proyecto",
-                options=list(range(1, 61)),
-                format_func=lambda x: f"Proyecto {x}",
-                key="form_project_select"
-            )
-            actividad = st.selectbox("Actividad", options=["Seleccione una actividad"] + sorted(activity_dict.keys()))
-            cantidad = st.number_input(
-                "Cantidad",
-                min_value=1,
-                step=1,
-                value=1,
-                help="Número de veces que se realizó esta actividad"
-            )
-            if actividad != "Seleccione una actividad":
-                detalle = actividad
-                realtime_base = activity_dict[actividad]
-                realtime = realtime_base * cantidad
-            else:
-                detalle = ""
-                realtime = 0.0
-            st.text_area("Detalle / Descripción", value=detalle, height=80, disabled=True)
-            st.number_input("RealTime (horas)", value=realtime, disabled=True)
-            status = st.selectbox("Status de la actividad", ["Exitosa","Parcial","Fallida"])
-
-        submitted = st.form_submit_button("Guardar actividad")
-        if submitted:
-            if not tl_list or not tl or actividad == "Seleccione una actividad":
-                st.error("Debe ingresar su nombre y seleccionar una actividad.")
-            else:
-                row = {
-                    "tl": tl.strip(),
-                    "semana": semana,
-                    "project": proyecto,
-                    "actividad": actividad,
-                    "detalle": detalle,
-                    "realtime": realtime,
-                    "status": status,
-                    "timestamp": datetime.now(timezone.utc)  #ACAAAAA
-                }
-
-                save_row(row)
-
-                st.success("Actividad registrada correctamente ✅")
-                st.rerun()
-
+    st.info(
+        "📌 El registro de actividades se realiza directamente en el archivo Excel.\n\n"
+        "Esta pestaña es solo informativa."
+    )
+    st.dataframe(df_all, use_container_width=True)
+    
 # ---------------------------
 # PESTAÑA ADMINISTRACIÓN
 # ---------------------------
@@ -321,7 +208,7 @@ with main_tab[1]:
                 else:
                     st.error("Credenciales incorrectas ❌")
     else:
-        admin_tab = st.tabs(["📊 Dashboard","📄 Reportes","➕ Gestión de Actividades"])
+        admin_tab = st.tabs(["📊 Dashboard","📄 Reportes"])
 
         # ---------------------------
         # DASHBOARD
@@ -332,9 +219,17 @@ with main_tab[1]:
             # --------------------
             # FILTROS
             # --------------------
+            # Normalizar columna semana
+            df_all["semana"] = (
+                df_all["semana"]
+                .astype(str)
+                .str.strip()
+            )
+            df_all = df_all[df_all["semana"].str.lower() != "nan"]
             semanas = sorted(df_all["semana"].dropna().unique())
+            
             tls = ["Todos"] + sorted(df_all["tl"].dropna().unique())
-            projects = ["Todos"] + sorted(df_all["project"].dropna().unique())
+            projects = ["Todos"] + sorted(df_all["proyecto"].dropna().unique())
 
             col1, col2, col3 = st.columns(3)
 
@@ -353,7 +248,7 @@ with main_tab[1]:
             selected_project_dash = col3.selectbox(
                 "Proyecto",
                 projects,
-                format_func=lambda x: "Todos" if x == "Todos" else f"Proyecto {int(x)}",
+                format_func=lambda x: x,
                 key="dash_project"
             )
 
@@ -366,7 +261,7 @@ with main_tab[1]:
                 df_dash = df_dash[df_dash["tl"] == selected_tl_dash]
 
             if selected_project_dash != "Todos":
-                df_dash = df_dash[df_dash["project"] == selected_project_dash]
+                df_dash = df_dash[df_dash["proyecto"] == selected_project_dash]
 
             if df_dash.empty:
                 st.warning("No hay datos para los filtros seleccionados")
@@ -404,7 +299,7 @@ with main_tab[1]:
                 semanas = sorted(df_all["semana"].unique())
                 colf1,colf2 = st.columns(2)
 
-                projects = ["Todos"] + sorted(df_all["project"].dropna().unique())
+                projects = ["Todos"] + sorted(df_all["proyecto"].dropna().unique())
 
                 colf1, colf2, colf3 = st.columns(3)
                 selected_tl = colf1.selectbox(
@@ -416,7 +311,7 @@ with main_tab[1]:
                 selected_project = colf3.selectbox(
                     "Proyecto",
                     projects,
-                    format_func=lambda x: "Todos" if x == "Todos" else f"Proyecto {int(x)}",
+                    format_func=lambda x: x,
                     key="admin_project_filter"
                 )
 
@@ -429,7 +324,7 @@ with main_tab[1]:
 
                 # Filtro Proyecto (opcional)
                 if selected_project != "Todos":
-                    df_filtered = df_filtered[df_filtered["project"] == selected_project]
+                    df_filtered = df_filtered[df_filtered["proyecto"] == selected_project]
 
                 if df_filtered.empty:
                     st.warning("No hay datos para los filtros seleccionados")
@@ -445,7 +340,7 @@ with main_tab[1]:
                     st.dataframe(df_filtered.sort_values("timestamp",ascending=False).assign(
                         Fecha=lambda x: x["timestamp"].dt.tz_convert(LOCAL_TZ).dt.date,
                         Hora=lambda x: x["timestamp"].dt.tz_convert(LOCAL_TZ).dt.strftime("%H:%M:%S")
-                    )[["tl","semana","project","actividad","status","realtime","Fecha","Hora"]], use_container_width=True)
+                    )[["tl","semana","proyecto","actividad","status","realtime","Fecha","Hora"]], use_container_width=True)
 
                 HORA_LIMITE=18
                 # Asegurar tipo datetime
@@ -486,12 +381,11 @@ with main_tab[1]:
                 col2.metric("🔴 Fuera de horario",late)
                 col3.metric("📊 Total registros",total)
 
-                st.markdown("### Filtrar por fecha")
-                min_date = df_filtered["timestamp"].min().date()
-                max_date = df_filtered["timestamp"].max().date()
-                date_range = st.date_input("Rango de fechas", value=(min_date,max_date), min_value=min_date,max_value=max_date)
-                if len(date_range)==2:
-                    df_filtered = df_filtered[(df_filtered["timestamp"].dt.date>=date_range[0])&(df_filtered["timestamp"].dt.date<=date_range[1])]
+                df_filtered["Cumplimiento"] = df_filtered["status"].map({
+                    "Exitosa": "🟢 A tiempo",
+                    "Parcial": "🟡 Parcial",
+                    "Fallida": "🔴 Fallida"
+                })
 
                 df_status = df_filtered.groupby(["actividad","status"]).size().reset_index(name="Cantidad")
                 fig_status = px.bar(df_status,x="actividad",y="Cantidad",color="status",barmode="group",
@@ -505,29 +399,6 @@ with main_tab[1]:
                 fig_prog.update_layout(xaxis=dict(range=[0,100],title="Porcentaje"),yaxis_title="",showlegend=False,height=220)
                 fig_prog.update_traces(textposition="inside")
                 st.plotly_chart(fig_prog,use_container_width=True)
-
-        # ---------------------------
-        # GESTIÓN DE ACTIVIDADES
-        # ---------------------------
-        with admin_tab[2]:
-            st.subheader("Gestión de Actividades")
-            with st.form("add_activity"):
-                new_act = st.text_input("Nueva actividad")
-                new_rt = st.number_input("RealTime (horas)", min_value=0.01, step=0.05)
-                add = st.form_submit_button("Agregar actividad")
-                if add:
-                    if not new_act:
-                        st.error("El nombre es obligatorio.")
-                    elif new_act in activity_dict:
-                        st.warning("La actividad ya existe.")
-                    else:
-                        save_activity_master(new_act.strip(), new_rt)
-                        st.success("Actividad agregada correctamente ✅")
-                        st.rerun()
-
-            st.markdown("### Actividades registradas")
-            df_activities = load_activities()  # recarga real desde BD
-            st.dataframe(df_activities.sort_values("actividad"),use_container_width=True)
 
         if st.button("🔓 Cerrar sesión Admin"):
             st.session_state.is_admin=False
